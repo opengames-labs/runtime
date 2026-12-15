@@ -14,26 +14,34 @@ runtime/
     index.ts                # Process entrypoint & graceful SIGINT/SIGTERM drain handler
     config/                 # Zod-validated env config injected via DI (loadConfig)
     runtime/                # Composition root, Pino logger, canonical error handler, lifecycle
+    shared/                 # Cross-feature infrastructure (valkey/)
     features/               # Vertical slices for Runtime modules (co-located *.test.ts)
       health/               # GET /healthz & GET /readyz probes on PORT (6491)
+      registry/             # Valkey runtime process endpoint registration & heartbeat
+      game-server/          # Colyseus multi-room authoritative host on GAME_PORT (6492)
 ```
 
 ### Architecture & Conventions
 
 - **Dual-port separation:**
   - **Fastify HTTP server (`PORT=6491`):** Serves `/healthz`, `/readyz`, and future runtime HTTP routes without sharing an `http.Server` listener with Colyseus.
-  - **Colyseus game transport (`GAME_PORT=6492`, added in `#2`):** Dedicated port for Colyseus matchmaking and proxied gameplay WebSockets.
-- Configuration lives in `src/config/` and is validated once via Zod (`ConfigError` reports exact environment variable names) and injected via typed options rather than read globally.
+  - **Colyseus game transport (`GAME_PORT=6492`):** Dedicated port for Colyseus matchmaking and proxied gameplay WebSockets, backed by Valkey (`og:rooms:*`).
+- **Valkey coordination:**
+  - `og:rooms:*`: Colyseus Presence and Room Driver keys and pub/sub channels for cross-replica room discovery.
+  - `og:routing:runtime:<processId>`: Self-registered internal endpoint (`30s` TTL, refreshed every `10s`, deleted on shutdown) storing `{ processId, endpoint, loadedDigests, draining, activeRooms, updatedAt }`.
+- Configuration lives in `src/config/` and is validated once via Zod (`ConfigError` reports exact environment variable names) and injected explicitly via typed options rather than read globally.
 - Unit tests are co-located beside the code they verify (`*.test.ts`).
 - Cross-repository contracts (including canonical error codes, `OpenGamesError`, error envelopes, and health/readiness schemas) live in `@opengames-labs/protocol` (`opengames-labs/sdk`).
-- Runtime never connects directly to PostgreSQL, S3, or external catalog hosts; downloaded server plugin bundles live only in an ephemeral writable volume (`PLUGIN_CACHE_DIR`).
+- Runtime never connects directly to PostgreSQL, S3, or external catalog hosts. Downloaded server plugin bundles live only in an ephemeral writable volume (`PLUGIN_CACHE_DIR`).
 
 ## Local Development
 
+Reuse the local Valkey instance from `opengames-labs/app`'s `compose.yaml` (`redis://localhost:6379`) so App and Runtime share the same coordination backend locally:
+
 ```sh
-cp .env.example .env        # Optional: customize local env vars (loaded natively via --env-file-if-exists)
+cp .env.example .env        # Local dev defaults matching app's compose.yaml Valkey (:6379)
 pnpm install --frozen-lockfile
-pnpm dev                    # Run Runtime with tsx watch (:6491)
+pnpm dev                    # Run Runtime with tsx watch (HTTP :6491, Colyseus :6492)
 ```
 
 ## Prerequisites
@@ -73,6 +81,8 @@ Compatible with `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPriv
 ```sh
 docker build -f Containerfile -t opengames-runtime .
 docker run --rm -p 6491:6491 -p 6492:6492 \
+  -e VALKEY_URL=redis://host.docker.internal:6379 \
+  -e INTERNAL_ENDPOINT=http://127.0.0.1:6492 \
   --read-only \
   --tmpfs /tmp:rw,noexec,nosuid \
   --tmpfs /var/cache/opengames-runtime:rw,noexec,nosuid,mode=1777 \

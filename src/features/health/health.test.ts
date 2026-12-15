@@ -2,6 +2,7 @@ import { healthResponseSchema, readinessResponseSchema } from "@opengames-labs/p
 import Fastify, { type FastifyInstance } from "fastify";
 import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { afterEach, describe, expect, it } from "vitest";
+import { loadConfig } from "../../config/index.ts";
 import { createRuntime, type RuntimeServer } from "../../runtime/create-runtime.ts";
 import { healthFeature } from "./index.ts";
 
@@ -26,7 +27,12 @@ describe("health feature", () => {
 
   it("serves GET /healthz as 200 and flips GET /readyz from 503 to 200 on start()", async () => {
     const runtime = await createRuntime({
-      config: { host: "127.0.0.1", port: 0 },
+      config: {
+        ...loadConfig({ NODE_ENV: "test" }),
+        host: "127.0.0.1",
+        port: 0,
+        gamePort: 0,
+      },
     });
     runtimes.push(runtime);
 
