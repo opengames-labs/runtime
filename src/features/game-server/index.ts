@@ -163,6 +163,10 @@ export class GameServerHost {
     roomClass: RoomConstructor<TRoom>,
     defaultOptions?: Record<string, unknown>,
   ): RegisteredHandler<TRoom> {
+    if (this.closed) {
+      throw new Error("Cannot define rooms on a closed GameServerHost");
+    }
+
     const handler = matchMaker.defineRoomType(name, roomClass, defaultOptions);
 
     this.registeredRoomNames.add(name);
@@ -174,11 +178,14 @@ export class GameServerHost {
         this.pendingRoomCreations--;
       }
       this.activeRooms.set(room.roomId, room);
+      if (this.draining) {
+        void Promise.resolve(room.lock()).catch(() => {});
+      }
     });
 
     handler.on("dispose", (room: Room) => {
       this.activeRooms.delete(room.roomId);
-      if (this.activeRooms.size === 0) {
+      if (this.hasNoActiveOrPendingRooms()) {
         this.notifyDrainWaiters();
       }
     });
@@ -308,12 +315,16 @@ export class GameServerHost {
     // Lock active rooms so no new players join while existing matches finish or reconnect.
     await Promise.allSettled([...this.activeRooms.values()].map((room) => room.lock()));
 
-    if (this.activeRooms.size === 0) {
+    if (this.hasNoActiveOrPendingRooms()) {
       return;
     }
 
     this.options.logger.info(
-      { activeRooms: this.activeRooms.size, processId: this.ownedProcessId },
+      {
+        activeRooms: this.activeRooms.size,
+        pendingRooms: this.pendingRoomCreations,
+        processId: this.ownedProcessId,
+      },
       "Waiting for active rooms to finish during graceful drain",
     );
 
@@ -476,6 +487,9 @@ export class GameServerHost {
         if (slot.reserved) {
           slot.reserved = false;
           this.pendingRoomCreations--;
+          if (this.hasNoActiveOrPendingRooms()) {
+            this.notifyDrainWaiters();
+          }
         }
       }
     };
@@ -488,8 +502,12 @@ export class GameServerHost {
     }
   }
 
+  private hasNoActiveOrPendingRooms(): boolean {
+    return this.activeRooms.size === 0 && this.pendingRoomCreations === 0;
+  }
+
   private waitForZeroRooms(): Promise<void> {
-    if (this.activeRooms.size === 0) {
+    if (this.hasNoActiveOrPendingRooms()) {
       return Promise.resolve();
     }
     return new Promise<void>((resolve) => {

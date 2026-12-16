@@ -161,4 +161,41 @@ describe("RuntimeRegistry", () => {
     await Promise.all([refreshPromise, unregisterPromise]);
     expect(events).toEqual(["register", "heartbeat-start", "heartbeat-end", "del"]);
   });
+
+  it("times out stalled writes and deletes so heartbeats flip unhealthy and unregister never hangs", async () => {
+    vi.useFakeTimers();
+    const store: RegistryStore = {
+      setEx: vi
+        .fn<RegistryStore["setEx"]>()
+        .mockResolvedValueOnce(undefined)
+        .mockImplementationOnce(() => new Promise(() => {}))
+        .mockResolvedValueOnce(undefined),
+      del: vi.fn<RegistryStore["del"]>().mockImplementation(() => new Promise(() => {})),
+    };
+
+    const registry = new RuntimeRegistry({
+      store,
+      logger: silentLogger,
+      getActiveRooms: () => 0,
+      heartbeatIntervalMs: 10_000,
+      operationTimeoutMs: 500,
+    });
+
+    await registry.register("proc_4", "http://10.0.0.8:6492");
+    expect(registry.isHealthy).toBe(true);
+
+    // Heartbeat starts at 10s, hangs, and times out after 500ms.
+    await vi.advanceTimersByTimeAsync(10_500);
+    expect(registry.isHealthy).toBe(false);
+
+    // Subsequent heartbeat is not blocked by the timed-out write and recovers health.
+    await vi.advanceTimersByTimeAsync(9_500);
+    expect(registry.isHealthy).toBe(true);
+
+    // Unregister completes promptly even when del() never resolves.
+    const unregisterPromise = registry.unregister();
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(unregisterPromise).resolves.toBeUndefined();
+    expect(registry.isHealthy).toBe(false);
+  });
 });

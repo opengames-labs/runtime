@@ -4,6 +4,7 @@ export const VALKEY_ROOMS_PREFIX = "og:rooms:";
 export const VALKEY_RUNTIME_REGISTRY_PREFIX = "og:routing:runtime:";
 
 const CONNECTION_TIMEOUT_MS = 5_000;
+const COMMAND_TIMEOUT_MS = 3_000;
 const HEALTH_CHECK_TIMEOUT_MS = 3_000;
 const CLOSE_TIMEOUT_MS = 2_000;
 
@@ -108,6 +109,7 @@ export function createValkeyClient(
   const client = new Redis(url, {
     lazyConnect: true,
     connectTimeout: CONNECTION_TIMEOUT_MS,
+    commandTimeout: COMMAND_TIMEOUT_MS,
   });
 
   // Always attach an error listener so transient disconnects never crash the process.

@@ -6,6 +6,23 @@ import { VALKEY_RUNTIME_REGISTRY_PREFIX } from "../../shared/valkey/index.ts";
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 10_000;
 export const DEFAULT_REGISTRY_TTL_SECONDS = 30;
+export const DEFAULT_OPERATION_TIMEOUT_MS = 3_000;
+
+async function withTimeout<T>(task: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  task.catch(() => {});
+
+  try {
+    return await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export const runtimeRegistryEntrySchema = z.object({
   processId: z.string().min(1),
@@ -45,6 +62,7 @@ export interface RuntimeRegistryOptions {
   getLoadedDigests?: (() => readonly string[]) | undefined;
   heartbeatIntervalMs?: number | undefined;
   ttlSeconds?: number | undefined;
+  operationTimeoutMs?: number | undefined;
   now?: (() => Date) | undefined;
 }
 
@@ -55,6 +73,7 @@ export class RuntimeRegistry {
   private readonly getLoadedDigests: () => readonly string[];
   private readonly heartbeatIntervalMs: number;
   private readonly ttlSeconds: number;
+  private readonly operationTimeoutMs: number;
   private readonly now: () => Date;
 
   private processId?: string | undefined;
@@ -72,6 +91,7 @@ export class RuntimeRegistry {
     this.getLoadedDigests = options.getLoadedDigests ?? (() => []);
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
     this.ttlSeconds = options.ttlSeconds ?? DEFAULT_REGISTRY_TTL_SECONDS;
+    this.operationTimeoutMs = options.operationTimeoutMs ?? DEFAULT_OPERATION_TIMEOUT_MS;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -170,7 +190,11 @@ export class RuntimeRegistry {
     }
 
     try {
-      await this.store.del(key);
+      await withTimeout(
+        this.store.del(key),
+        this.operationTimeoutMs,
+        "Runtime registry delete timed out",
+      );
       this.logger.info({ key }, "Removed runtime process endpoint from Valkey");
     } catch (err) {
       this.logger.warn({ err, key }, "Failed to remove runtime process endpoint from Valkey");
@@ -192,7 +216,11 @@ export class RuntimeRegistry {
       updatedAt: this.now().toISOString(),
     });
 
-    const write = this.store.setEx(key, this.ttlSeconds, JSON.stringify(entry));
+    const write = withTimeout(
+      this.store.setEx(key, this.ttlSeconds, JSON.stringify(entry)),
+      this.operationTimeoutMs,
+      "Runtime registry write timed out",
+    );
     this.inFlightWrite = write;
 
     return write.finally(() => {

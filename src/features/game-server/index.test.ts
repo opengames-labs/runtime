@@ -302,4 +302,59 @@ describe("GameServerHost", () => {
       agent.destroy();
     }
   });
+
+  it("waits for an in-flight onCreate() during graceful drain and locks the room once created", async () => {
+    let releaseCreate!: () => void;
+    let createStarted!: () => void;
+    const createStartedPromise = new Promise<void>((resolve) => {
+      createStarted = resolve;
+    });
+
+    class SlowCreateRoom extends Room {
+      override autoDispose = false;
+
+      override async onCreate(): Promise<void> {
+        createStarted();
+        await new Promise<void>((resolve) => {
+          releaseCreate = resolve;
+        });
+      }
+    }
+
+    const host = createHost();
+    host.defineRoom("slow_create_room", SlowCreateRoom);
+    const { port } = await host.start();
+
+    const createPromise = postMatchmake(port, "create", "slow_create_room");
+    await createStartedPromise;
+
+    let drainResolved = false;
+    const drainPromise = host.beginGracefulDrain(new AbortController().signal).then(() => {
+      drainResolved = true;
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(drainResolved).toBe(false);
+
+    releaseCreate();
+    const created = await createPromise;
+    expect(created.status).toBe(200);
+
+    const room = matchMaker.getLocalRoomById(String(created.payload.roomId));
+    expect(room?.locked).toBe(true);
+    expect(drainResolved).toBe(false);
+
+    await room?.disconnect();
+    await drainPromise;
+    expect(drainResolved).toBe(true);
+  });
+
+  it("rejects defineRoom() calls after close()", async () => {
+    const host = createHost();
+    await host.close();
+
+    expect(() => host.defineRoom("late_room", TestMatchRoom)).toThrow(
+      "Cannot define rooms on a closed GameServerHost",
+    );
+  });
 });

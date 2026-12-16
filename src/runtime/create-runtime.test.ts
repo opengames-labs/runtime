@@ -331,4 +331,22 @@ describe("createRuntime", () => {
     await runtime.close();
     expect(runtime.state).toBe("stopped");
   });
+
+  it("closes the HTTP server even if valkey.close() throws during teardown", async () => {
+    const valkey = createFakeValkey();
+    const { store } = createMemoryRegistryStore();
+    vi.spyOn(valkey, "close").mockRejectedValueOnce(new Error("valkey close failure"));
+
+    const runtime = await createTestRuntime(
+      {},
+      { valkey: valkey as CreateRuntimeOptions["valkey"], registryStore: store },
+    );
+    const serverCloseSpy = vi.spyOn(runtime.server, "close");
+
+    await runtime.start();
+    await expect(runtime.close()).rejects.toThrow("valkey close failure");
+
+    expect(serverCloseSpy).toHaveBeenCalledTimes(1);
+    expect(runtime.state).toBe("stopped");
+  });
 });

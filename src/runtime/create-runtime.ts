@@ -77,12 +77,38 @@ export async function createRuntime(options: CreateRuntimeOptions = {}): Promise
   });
 
   const teardown = async (): Promise<void> => {
-    await registry?.unregister();
+    const errors: unknown[] = [];
+
+    if (registry) {
+      try {
+        await registry.unregister();
+      } catch (err) {
+        errors.push(err);
+      }
+    }
+
     try {
       await gameServer.close();
-    } finally {
-      await valkey?.close();
+    } catch (err) {
+      errors.push(err);
+    }
+
+    if (valkey) {
+      try {
+        await valkey.close();
+      } catch (err) {
+        errors.push(err);
+      }
+    }
+
+    try {
       await server.close();
+    } catch (err) {
+      errors.push(err);
+    }
+
+    if (errors.length > 0) {
+      throw errors[0];
     }
   };
 
@@ -160,6 +186,10 @@ export async function createRuntime(options: CreateRuntimeOptions = {}): Promise
 
           const { processId, port } = await gameServer.start(signal);
           resolvedEndpoint = config.internalEndpoint ?? `http://127.0.0.1:${port}`;
+
+          if (signal.aborted) {
+            throw signal.reason ?? new Error("Runtime start aborted");
+          }
 
           if (registry) {
             await registry.register(processId, resolvedEndpoint);
