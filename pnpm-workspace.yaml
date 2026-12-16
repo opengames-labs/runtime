@@ -1,5 +1,6 @@
 allowBuilds:
   esbuild: true
+  msgpackr-extract: false
 
 # Optional: uncomment to develop against the sibling `sdk` repo before publishing a new release.
 # overrides:

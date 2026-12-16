@@ -1,5 +1,5 @@
 import type { Logger } from "pino";
-import { ConfigError, nodeEnvSchema } from "./config/index.ts";
+import { ConfigError, loadConfig, nodeEnvSchema } from "./config/index.ts";
 import { createRuntime } from "./runtime/create-runtime.ts";
 import { createLogger } from "./runtime/logger.ts";
 
@@ -12,7 +12,8 @@ function flushAndExit(logger: Logger, exitCode: number): void {
 }
 
 async function main(): Promise<void> {
-  const runtime = await createRuntime();
+  const config = loadConfig();
+  const runtime = await createRuntime({ config });
 
   let isShuttingDown = false;
   const onSignal = (signal: NodeJS.Signals): void => {
