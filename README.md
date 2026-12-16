@@ -59,8 +59,9 @@ pnpm start            # Run built server (node dist/index.js)
 pnpm typecheck        # Strict TypeScript checks (tsc --noEmit)
 pnpm lint             # Biome lint
 pnpm format:check     # Biome format verification
-pnpm check            # Combined Biome lint + format + import sorting
-pnpm test             # Run Vitest suite
+pnpm check              # Combined Biome lint + format + import sorting
+pnpm test               # Run Vitest suite
+pnpm version:bump patch # Bump package version (patch | minor | major | X.Y.Z)
 ```
 
 ## Lifecycle & Shutdown Timing

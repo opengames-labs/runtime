@@ -31,6 +31,7 @@
     "check": "biome check .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "version:bump": "pnpm version --no-git-tag-version",
     "clean": "node -e \"import('node:fs').then(({rmSync})=>{rmSync('dist',{recursive:true,force:true});})\""
   },
   "dependencies": {
