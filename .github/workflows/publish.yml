@@ -68,17 +68,27 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+      - id: deploy-token
+        name: Mint deployment token
+        if: ${{ !github.event.release.prerelease && vars.DEPLOYMENT_APP_ID != '' }}
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.DEPLOYMENT_APP_ID }}
+          private-key: ${{ secrets.DEPLOYMENT_APP_PRIVATE_KEY }}
+          owner: opengames-labs
+          repositories: deployments
+          permission-contents: write
       - name: Trigger deployment
         if: ${{ !github.event.release.prerelease }}
         env:
-          DEPLOYMENT_TOKEN: ${{ secrets.DEPLOYMENT_TOKEN }}
+          DEPLOYMENT_TOKEN: ${{ steps.deploy-token.outputs.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           RELEASE_URL: ${{ github.event.release.html_url }}
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
           SOURCE_REPO: ${{ github.repository }}
         run: |
           if [[ -z "${DEPLOYMENT_TOKEN}" ]]; then
-            echo "::notice::DEPLOYMENT_TOKEN is not configured. Skipping automatic deployment trigger."
+            echo "::notice::DEPLOYMENT_APP_ID is not configured. Skipping automatic deployment trigger."
             exit 0
           fi
 
