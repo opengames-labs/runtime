@@ -86,6 +86,7 @@ jobs:
           RELEASE_URL: ${{ github.event.release.html_url }}
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
           SOURCE_REPO: ${{ github.repository }}
+          TRIGGERED_BY: ${{ github.actor }}
         run: |
           if [[ -z "${DEPLOYMENT_TOKEN}" ]]; then
             echo "::notice::DEPLOYMENT_APP_ID is not configured. Skipping automatic deployment trigger."
@@ -100,6 +101,7 @@ jobs:
             --arg digest "${IMAGE_DIGEST}" \
             --arg source_repo "${SOURCE_REPO}" \
             --arg release_url "${RELEASE_URL}" \
+            --arg triggered_by "${TRIGGERED_BY}" \
             '{
               event_type: "deploy-image",
               client_payload: {
@@ -108,7 +110,8 @@ jobs:
                 tag: $tag,
                 digest: $digest,
                 source_repo: $source_repo,
-                release_url: $release_url
+                release_url: $release_url,
+                triggered_by: $triggered_by
               }
             }' | curl --fail --silent --show-error -X POST \
               -H "Accept: application/vnd.github+json" \
