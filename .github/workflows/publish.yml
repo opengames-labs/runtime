@@ -73,7 +73,7 @@ jobs:
         if: ${{ !github.event.release.prerelease && vars.DEPLOYMENT_APP_ID != '' }}
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.DEPLOYMENT_APP_ID }}
+          client-id: ${{ vars.DEPLOYMENT_APP_ID }}
           private-key: ${{ secrets.DEPLOYMENT_APP_PRIVATE_KEY }}
           owner: opengames-labs
           repositories: deployments
