@@ -35,7 +35,7 @@
     "clean": "node -e \"import('node:fs').then(({rmSync})=>{rmSync('dist',{recursive:true,force:true});})\""
   },
   "dependencies": {
-    "@colyseus/core": "^0.18.12",
+    "@colyseus/core": "^0.18.31",
     "@colyseus/redis-driver": "^0.18.7",
     "@colyseus/redis-presence": "^0.18.6",
     "@colyseus/ws-transport": "^0.18.5",
