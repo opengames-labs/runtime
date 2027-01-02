@@ -19,20 +19,30 @@ export const valkeyUrlSchema = z.url().refine((value) => {
   return url.protocol === "redis:" || url.protocol === "rediss:";
 }, "Must be a redis:// or rediss:// connection URL");
 
-const internalEndpointSchema = z
-  .url()
-  .refine((value) => {
-    const url = new URL(value);
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      url.pathname === "/" &&
-      !url.search &&
-      !url.hash &&
-      !url.username &&
-      !url.password
-    );
-  }, "Must be an http(s) origin without path, query, hash, or credentials (e.g. http://10.0.0.5:6492)")
-  .transform((value) => new URL(value).origin);
+function httpOriginSchema(message: string) {
+  return z
+    .url()
+    .refine((value) => {
+      const url = new URL(value);
+      return (
+        (url.protocol === "http:" || url.protocol === "https:") &&
+        url.pathname === "/" &&
+        !url.search &&
+        !url.hash &&
+        !url.username &&
+        !url.password
+      );
+    }, message)
+    .transform((value) => new URL(value).origin);
+}
+
+const internalEndpointSchema = httpOriginSchema(
+  "Must be an http(s) origin without path, query, hash, or credentials (e.g. http://10.0.0.5:6492)",
+);
+
+const runtimeApiBaseUrlSchema = httpOriginSchema(
+  "Must be an http(s) origin without path, query, hash, or credentials (e.g. http://opengames.internal)",
+);
 
 const envSchema = z
   .object({
@@ -45,6 +55,9 @@ const envSchema = z
     INTERNAL_ENDPOINT: internalEndpointSchema.optional(),
     MAX_ROOMS: z.coerce.number().int().min(1).max(10000).default(100),
     PLUGIN_CACHE_DIR: z.string().min(1).optional(),
+    RUNTIME_API_BASE_URL: runtimeApiBaseUrlSchema.optional(),
+    RUNTIME_API_TOKEN: z.string().min(32, "Must be at least 32 characters").optional(),
+    RUNTIME_API_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
     DRAIN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(300000),
     FORCE_DRAIN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(60000),
   })
@@ -71,6 +84,33 @@ const envSchema = z
         path: ["INTERNAL_ENDPOINT"],
         message: "Required in production",
       });
+    }
+
+    if (Boolean(data.RUNTIME_API_BASE_URL) !== Boolean(data.RUNTIME_API_TOKEN)) {
+      const missing = data.RUNTIME_API_BASE_URL ? "RUNTIME_API_TOKEN" : "RUNTIME_API_BASE_URL";
+      ctx.addIssue({
+        code: "custom",
+        path: [missing],
+        message: "Required when the other Runtime API credential is set",
+      });
+    }
+
+    if (data.NODE_ENV === "production") {
+      if (!data.RUNTIME_API_BASE_URL) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["RUNTIME_API_BASE_URL"],
+          message: "Required in production",
+        });
+      }
+
+      if (!data.RUNTIME_API_TOKEN) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["RUNTIME_API_TOKEN"],
+          message: "Required in production",
+        });
+      }
     }
   });
 
@@ -102,6 +142,12 @@ export interface RuntimeConfig {
   maxRooms: number;
   /** Writable mount used for ephemeral plugin bundles in read-only containers. */
   pluginCacheDir: string;
+  /** App origin serving the authenticated internal Runtime API. Required in production. */
+  runtimeApiBaseUrl?: string | undefined;
+  /** Shared bearer token for App's internal Runtime API. Required in production. */
+  runtimeApiToken?: string | undefined;
+  /** Per-request timeout for Runtime API calls in milliseconds (default: 30000). */
+  runtimeApiTimeoutMs: number;
   drainTimeoutMs: number;
   forceDrainTimeoutMs: number;
 }
@@ -143,6 +189,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig 
     pluginCacheDir: parsed.PLUGIN_CACHE_DIR
       ? resolve(parsed.PLUGIN_CACHE_DIR)
       : DEFAULT_PLUGIN_CACHE_DIR,
+    runtimeApiBaseUrl: parsed.RUNTIME_API_BASE_URL,
+    runtimeApiToken: parsed.RUNTIME_API_TOKEN,
+    runtimeApiTimeoutMs: parsed.RUNTIME_API_TIMEOUT_MS,
     drainTimeoutMs: parsed.DRAIN_TIMEOUT_MS,
     forceDrainTimeoutMs: parsed.FORCE_DRAIN_TIMEOUT_MS,
   };

@@ -7,6 +7,11 @@ import { loadConfig, type RuntimeConfig } from "../config/index.ts";
 import { type GameServerBackends, GameServerHost } from "../features/game-server/index.ts";
 import { healthFeature } from "../features/health/index.ts";
 import {
+  PluginLoader,
+  type PluginLoaderLike,
+  RuntimeApiClient,
+} from "../features/plugins/index.ts";
+import {
   createValkeyRegistryStore,
   type RegistryStore,
   RuntimeRegistry,
@@ -21,6 +26,12 @@ export interface CreateRuntimeOptions {
   valkey?: ValkeyConnection | undefined;
   registryStore?: RegistryStore | undefined;
   gameServerBackends?: GameServerBackends | undefined;
+  /**
+   * Builds the plugin loader used during startup once the game server process
+   * id is known. Injected by tests; defaults to a loader backed by the
+   * authenticated App Runtime API client.
+   */
+  pluginLoaderFactory?: ((processId: string) => PluginLoaderLike) | undefined;
 }
 
 export interface RuntimeServer {
@@ -63,11 +74,14 @@ export async function createRuntime(options: CreateRuntimeOptions = {}): Promise
   const registryStore =
     options.registryStore ?? (valkey ? createValkeyRegistryStore(valkey.client) : undefined);
 
+  let pluginLoader: PluginLoaderLike | undefined;
+
   const registry = registryStore
     ? new RuntimeRegistry({
         store: registryStore,
         logger,
         getActiveRooms: () => gameServer.activeRoomCount,
+        getLoadedDigests: () => pluginLoader?.loadedDigests ?? [],
       })
     : undefined;
 
@@ -189,6 +203,44 @@ export async function createRuntime(options: CreateRuntimeOptions = {}): Promise
 
           if (signal.aborted) {
             throw signal.reason ?? new Error("Runtime start aborted");
+          }
+
+          // Load verified game plugins before registering with Valkey so the
+          // first registry entry already advertises the loaded bundle digests.
+          if (config.runtimeApiBaseUrl && config.runtimeApiToken) {
+            pluginLoader = options.pluginLoaderFactory
+              ? options.pluginLoaderFactory(processId)
+              : new PluginLoader({
+                  client: new RuntimeApiClient({
+                    baseUrl: config.runtimeApiBaseUrl,
+                    token: config.runtimeApiToken,
+                    processId,
+                    timeoutMs: config.runtimeApiTimeoutMs,
+                  }),
+                  registrar: gameServer,
+                  cacheDir: config.pluginCacheDir,
+                  runtimeApi: {
+                    baseUrl: config.runtimeApiBaseUrl,
+                    token: config.runtimeApiToken,
+                    processId,
+                  },
+                  logger,
+                });
+
+            const summary = await pluginLoader.loadAll(signal);
+
+            if (signal.aborted) {
+              throw signal.reason ?? new Error("Runtime start aborted");
+            }
+
+            logger.info(
+              {
+                loaded: summary.loaded.length,
+                rejected: summary.rejected.length,
+                loadedDigests: pluginLoader.loadedDigests,
+              },
+              "Loaded active game server plugins from App Runtime API",
+            );
           }
 
           if (registry) {
