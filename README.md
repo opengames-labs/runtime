@@ -19,6 +19,7 @@ runtime/
       health/               # GET /healthz & GET /readyz probes on PORT (6491)
       registry/             # Valkey runtime process endpoint registration & heartbeat
       game-server/          # Colyseus multi-room authoritative host on GAME_PORT (6492)
+      plugins/              # Dynamic game plugin loader & authenticated App Runtime API client
 ```
 
 ### Architecture & Conventions
@@ -33,6 +34,20 @@ runtime/
 - Unit tests are co-located beside the code they verify (`*.test.ts`).
 - Cross-repository contracts (including canonical error codes, `OpenGamesError`, error envelopes, and health/readiness schemas) live in `@opengames-labs/protocol` (`opengames-labs/sdk`).
 - Runtime never connects directly to PostgreSQL, S3, or external catalog hosts. Downloaded server plugin bundles live only in an ephemeral writable volume (`PLUGIN_CACHE_DIR`).
+
+## Game Plugin Loading
+
+On startup the Runtime fetches the active installed games from App's authenticated internal Runtime API (`RUNTIME_API_BASE_URL` + `RUNTIME_API_TOKEN`) and dynamically loads their server bundles:
+
+1. `GET /internal/runtime/v1/games` lists active game versions with their SHA-256 bundle digest and SDK API major.
+2. Entries whose `sdkApiMajor` does not match the Runtime's supported `@opengames-labs/server-sdk` major are rejected before any download.
+3. Each bundle is streamed into `PLUGIN_CACHE_DIR` (named `<sha256>.mjs`) while being hashed; a SHA-256 mismatch rejects the game before the module is ever imported. Previously cached bundles are re-hashed before reuse.
+4. The module's default export is structurally validated against the `@opengames-labs/server-sdk` v1 plugin contract (`sdkApiMajor`, `registerRooms(context)`), then its room factories are registered with the game server host.
+5. Loaded digests are advertised in the Valkey registry entry (`loadedDigests`); rejected games are isolated and logged with a classified reason (`UNSUPPORTED_SDK_MAJOR`, `DIGEST_MISMATCH`, `DOWNLOAD_FAILED`, `IMPORT_FAILED`, `INVALID_PLUGIN`, `REGISTER_FAILED`).
+
+Plugins receive a context containing their game identity and Runtime API credentials, which they use with `@opengames-labs/server-sdk`'s `createRuntimeApiClient` to persist match snapshots, match results, and singleplayer saves. There is no hot reload: activating a new game version requires a controlled drain/restart of Runtime pods.
+
+If the Runtime API is unreachable at startup, startup fails fast (the Runtime would otherwise advertise an empty game set). Individual broken games never block the others.
 
 ## Local Development
 

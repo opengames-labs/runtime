@@ -20,6 +20,9 @@ describe("loadConfig", () => {
     expect(config.internalEndpoint).toBeUndefined();
     expect(config.maxRooms).toBe(100);
     expect(config.pluginCacheDir).toBe(resolve(tmpdir(), "opengames-runtime-cache"));
+    expect(config.runtimeApiBaseUrl).toBeUndefined();
+    expect(config.runtimeApiToken).toBeUndefined();
+    expect(config.runtimeApiTimeoutMs).toBe(30000);
     expect(config.drainTimeoutMs).toBe(300000);
     expect(config.forceDrainTimeoutMs).toBe(60000);
   });
@@ -98,7 +101,66 @@ describe("loadConfig", () => {
     expect((prodError as ConfigError).issues).toEqual([
       { envVar: "VALKEY_URL", message: "Required" },
       { envVar: "INTERNAL_ENDPOINT", message: "Required in production" },
+      { envVar: "RUNTIME_API_BASE_URL", message: "Required in production" },
+      { envVar: "RUNTIME_API_TOKEN", message: "Required in production" },
     ]);
+  });
+
+  it("accepts paired Runtime API credentials in production", () => {
+    const config = loadConfig({
+      NODE_ENV: "production",
+      VALKEY_URL: "redis://localhost:6379",
+      INTERNAL_ENDPOINT: "http://10.0.0.5:6492",
+      RUNTIME_API_BASE_URL: "http://opengames.internal:8080/",
+      RUNTIME_API_TOKEN: "t".repeat(32),
+    });
+
+    expect(config.runtimeApiBaseUrl).toBe("http://opengames.internal:8080");
+    expect(config.runtimeApiToken).toBe("t".repeat(32));
+    expect(config.runtimeApiTimeoutMs).toBe(30000);
+  });
+
+  it("requires both Runtime API credentials to be set together", () => {
+    let caught: unknown;
+    try {
+      loadConfig({ NODE_ENV: "test", RUNTIME_API_BASE_URL: "http://opengames.internal" });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ConfigError);
+    expect((caught as ConfigError).issues).toEqual([
+      {
+        envVar: "RUNTIME_API_TOKEN",
+        message: "Required when the other Runtime API credential is set",
+      },
+    ]);
+
+    expect(() => loadConfig({ NODE_ENV: "test", RUNTIME_API_TOKEN: "t".repeat(32) })).toThrow(
+      ConfigError,
+    );
+  });
+
+  it("rejects malformed Runtime API credentials and timeouts", () => {
+    let caught: unknown;
+    try {
+      loadConfig({
+        NODE_ENV: "test",
+        RUNTIME_API_BASE_URL: "http://opengames.internal/matchmake",
+        RUNTIME_API_TOKEN: "t".repeat(32),
+        RUNTIME_API_TIMEOUT_MS: "50",
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ConfigError);
+    expect((caught as ConfigError).issues.map((issue) => issue.envVar)).toEqual([
+      "RUNTIME_API_BASE_URL",
+      "RUNTIME_API_TIMEOUT_MS",
+    ]);
+
+    expect(() => loadConfig({ NODE_ENV: "test", RUNTIME_API_TOKEN: "short" })).toThrow(ConfigError);
   });
 
   it("accepts default-port and uppercase INTERNAL_ENDPOINT origins and normalizes them", () => {

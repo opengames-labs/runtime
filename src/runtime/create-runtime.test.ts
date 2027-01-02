@@ -314,6 +314,50 @@ describe("createRuntime", () => {
     expect(entries.has(key)).toBe(false);
   });
 
+  it("loads game plugins from the App Runtime API before registering with Valkey", async () => {
+    const { store, entries } = createMemoryRegistryStore();
+    const loadAll = vi.fn(async () => ({
+      loaded: [
+        {
+          sourceId: "cat-official",
+          gameId: "grid-duel",
+          version: "1.2.0",
+          sha256: "a".repeat(64),
+          roomNames: ["grid-duel"],
+          fromCache: false,
+        },
+      ],
+      rejected: [],
+    }));
+    const pluginLoader = { loadAll, loadedDigests: ["a".repeat(64)] };
+
+    const runtime = await createTestRuntime(
+      {
+        runtimeApiBaseUrl: "http://opengames.internal",
+        runtimeApiToken: "t".repeat(32),
+      },
+      {
+        registryStore: store,
+        pluginLoaderFactory: (processId) => {
+          expect(typeof processId).toBe("string");
+          expect(processId.length).toBeGreaterThan(0);
+          return pluginLoader;
+        },
+      },
+    );
+
+    await runtime.start();
+
+    expect(loadAll).toHaveBeenCalledTimes(1);
+
+    const key = runtimeRegistryKey(runtime.processId ?? "");
+    const entry = runtimeRegistryEntrySchema.parse(JSON.parse(entries.get(key)?.value ?? "{}"));
+    expect(entry.loadedDigests).toEqual(["a".repeat(64)]);
+
+    const readyResponse = await runtime.server.inject({ method: "GET", url: "/readyz" });
+    expect(readyResponse.statusCode).toBe(200);
+  });
+
   it("rejects duplicate start() calls without closing the running server", async () => {
     const runtime = await createTestRuntime();
 
